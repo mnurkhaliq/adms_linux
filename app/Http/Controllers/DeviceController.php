@@ -22,10 +22,10 @@ class DeviceController extends Controller
     {
         $data['lable'] = "Devices Log";
         $data['log'] = DB::table('device_log')->select('id','data','url')->orderBy('id','DESC')->get();
-        
+
         return view('devices.log',$data);
     }
-    
+
     public function FingerLog(Request $request)
     {
         $data['lable'] = "Finger Log";
@@ -37,7 +37,7 @@ class DeviceController extends Controller
        $attendances = DB::table('attendances')->select('id','sn','table','stamp','employee_id','timestamp','status1','status2','status3','status4','status5')->orderBy('id','DESC')->paginate(15);
 
         return view('devices.attendance', compact('attendances'));
-        
+
     }
 
     // // Menampilkan form tambah device

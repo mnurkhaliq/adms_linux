@@ -1,0 +1,150 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class iclockController extends Controller
+{
+    /**
+     * HANDSHAKE
+     * GET /iclock/cdata?SN=XXXX
+     */
+    public function handshake(Request $request)
+    {
+        $sn    = $request->query('SN');
+
+        // Log handshake
+        DB::table('device_log')->insert([
+            'url'    => $request->fullUrl(),
+            'data'   => $request->getContent(),
+            'sn'     => $sn,
+            'option' => 'HANDSHAKE',
+        ]);
+
+        if (!$sn) {
+            return response('OK', 200);
+        }
+
+        // Update device online
+        DB::table('devices')->updateOrInsert(
+            ['no_sn' => $sn],
+            ['online' => now()]
+        );
+
+        $serverTime = now()->format('Y-m-d H:i:s');
+        $timezone   = 420; // UTC+7 (menit)
+
+        $response =
+            "GET OPTION FROM: {$sn}\r\n" .
+            "Stamp=9999\r\n" .
+            "OpStamp=" . time() . "\r\n" .
+            "ServerTime={$serverTime}\r\n" .
+            "TimeZone={$timezone}\r\n" .
+            "ErrorDelay=60\r\n" .
+            "Delay=30\r\n" .
+            "ResLogDay=18250\r\n" .
+            "ResLogDelCount=10000\r\n" .
+            "ResLogCount=50000\r\n" .
+            "TransTimes=00:00;14:05\r\n" .
+            "TransInterval=1\r\n" .
+            "TransFlag=1111000000\r\n" .
+            "Realtime=1\r\n" .
+            "Encrypt=0";
+
+        return response($response, 200)
+            ->header('Content-Type', 'text/plain');
+    }
+
+    /**
+     * RECEIVE ATTLOG / OPERLOG
+     * POST /iclock/cdata?SN=XXXX&table=ATTLOG
+     */
+    public function receiveRecords(Request $request)
+    {
+        $sn    = $request->query('SN');
+        $table = $request->query('table');
+
+        if (!$sn) {
+            return "OK: 0";
+        }
+
+        // LOG RAW POST BODY (penting untuk debugging)
+        Log::channel('daily')->info('ICLOCK POST BODY', [
+            'sn'   => $sn,
+            'table'=> $table,
+            'body' => $request->getContent(),
+        ]);
+
+        DB::table('finger_log')->insert([
+            'url'  => $request->fullUrl(),
+            'data' => $request->getContent(),
+        ]);
+
+        $rows  = preg_split('/\r\n|\r|\n/', trim($request->getContent()));
+        $total = 0;
+
+        // OPERLOG → abaikan dulu
+        if ($table === 'OPERLOG') {
+            return "OK: " . count($rows);
+        }
+
+        foreach ($rows as $row) {
+            if (trim($row) === '') {
+                continue;
+            }
+
+            $data = explode("\t", $row);
+
+            // Minimal: PIN + DATETIME
+            if (count($data) < 2) {
+                continue;
+            }
+
+            DB::table('attendances')->insert([
+                'sn'          => $sn,
+                'table'       => $table,
+                'stamp'       => $request->query('Stamp'),
+                'employee_id' => $data[0],
+                'timestamp'   => $data[1],
+
+                // TOLERAN & FUTURE-PROOF
+                'status1' => (int)($data[2] ?? 0), // mode absen (masuk/pulang/lembur)
+                'status2' => (int)($data[3] ?? 0), // metode verifikasi (finger/pin/rfid)
+                'status3' => (int)($data[4] ?? 0), // reserved
+                'status4' => (int)($data[5] ?? 0), // reserved
+                'status5' => (int)($data[6] ?? 0), // reserved
+
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $total++;
+        }
+
+        return "OK: {$total}";
+    }
+
+    /**
+     * GETREQUEST
+     */
+    public function getrequest(Request $request)
+    {
+        return response('OK', 200);
+    }
+
+    /**
+     * TEST endpoint
+     */
+    public function test(Request $request)
+    {
+        DB::table('finger_log')->insert([
+            'data' => $request->getContent()
+        ]);
+
+        return response('OK', 200);
+    }
+}
+

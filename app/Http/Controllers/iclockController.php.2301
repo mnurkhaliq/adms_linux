@@ -1,0 +1,144 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class iclockController extends Controller
+{
+    /**
+     * HANDSHAKE
+     * GET /iclock/cdata?SN=XXXX
+     */
+    public function handshake(Request $request)
+    {
+        $sn    = $request->query('SN');
+        $table = $request->query('table');
+
+        // log awal (opsional tapi berguna)
+        DB::table('device_log')->insert([
+            'url'    => $request->fullUrl(),
+            'data'   => $request->getContent(),
+            'sn'     => $sn,
+            'option' => $table ?? 'HANDSHAKE',
+        ]);
+
+        if (!$sn) {
+            return response('OK', 200);
+        }
+
+        // register / update device
+        DB::table('devices')->updateOrInsert(
+            ['no_sn' => $sn],
+            ['online' => now()]
+        );
+
+        // === RESPONSE RESMI iClock ===
+        $serverTime = now()->format('Y-m-d H:i:s');
+        $timezone   = 420; // UTC+7 dalam menit
+
+        $response =
+            "GET OPTION FROM: {$sn}\r\n" .
+            "Stamp=9999\r\n" .
+            "OpStamp=" . time() . "\r\n" .
+            "ServerTime={$serverTime}\r\n" .
+            "TimeZone={$timezone}\r\n" .
+            "ErrorDelay=60\r\n" .
+            "Delay=30\r\n" .
+            "ResLogDay=18250\r\n" .
+            "ResLogDelCount=10000\r\n" .
+            "ResLogCount=50000\r\n" .
+            "TransTimes=00:00;14:05\r\n" .
+            "TransInterval=1\r\n" .
+            "TransFlag=1111000000\r\n" .
+            "Realtime=1\r\n" .
+            "Encrypt=0";
+
+        return response($response, 200)
+            ->header('Content-Type', 'text/plain');
+    }
+
+    /**
+     * RECEIVE ATTLOG / OPERLOG
+     * POST /iclock/cdata?SN=XXXX&table=ATTLOG
+     */
+    public function receiveRecords(Request $request)
+    {
+        $sn    = $request->query('SN');
+        $table = $request->query('table');
+
+        if (!$sn) {
+            return "OK: 0";
+        }
+
+        // simpan raw payload (debug)
+        DB::table('finger_log')->insert([
+            'url'  => $request->fullUrl(),
+            'data' => $request->getContent(),
+        ]);
+
+        $rows  = preg_split('/\r\n|\r|\n/', trim($request->getContent()));
+        $total = 0;
+
+        // OPERLOG → cukup acknowledge
+        if ($table === 'OPERLOG') {
+            return "OK: " . count($rows);
+        }
+
+        // ATTLOG
+        foreach ($rows as $row) {
+            if ($row === '') {
+                continue;
+            }
+
+            $data = explode("\t", $row);
+
+            if (count($data) < 2) {
+                continue;
+            }
+
+            DB::table('attendances')->insert([
+                'sn'          => $sn,
+                'table'       => $table,
+                'stamp'       => $request->query('Stamp'),
+                'employee_id' => $data[0],
+                'timestamp'   => $data[1],
+
+                // PENTING: kosong → NULL (bukan string kosong)
+                'status1' => isset($data[2]) && $data[2] !== '' ? (int)$data[2] : null,
+                'status2' => isset($data[3]) && $data[3] !== '' ? (int)$data[3] : null,
+                'status3' => isset($data[4]) && $data[4] !== '' ? (int)$data[4] : null,
+                'status4' => isset($data[5]) && $data[5] !== '' ? (int)$data[5] : null,
+                'status5' => isset($data[6]) && $data[6] !== '' ? (int)$data[6] : null,
+
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $total++;
+        }
+
+        return "OK: {$total}";
+    }
+
+    /**
+     * GETREQUEST
+     */
+    public function getrequest(Request $request)
+    {
+        return response('OK', 200);
+    }
+
+    /**
+     * TEST
+     */
+    public function test(Request $request)
+    {
+        DB::table('finger_log')->insert([
+            'data' => $request->getContent()
+        ]);
+
+        return response('OK', 200);
+    }
+}

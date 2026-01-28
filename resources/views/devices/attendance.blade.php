@@ -23,7 +23,7 @@
                     <th>Status 3</th>
                     <th>Status 4</th>
                     <th>Status 5</th>
-                    
+
                 </tr>
             </thead>
             <tbody>
